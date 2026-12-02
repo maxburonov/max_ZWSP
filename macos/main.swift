@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var webView: WKWebView!
     lazy var suno = SunoClient(emit: { [weak self] in self?.sunoEmit($0) })
     var sunoBusy = false
+    var loginWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -120,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 UserDefaults.standard.set(url.path, forKey: "sunoFolder")
                 self.sunoEmit(["type": "folder", "path": url.path])
             }
+        case "login":
+            openSunoLogin()
         case "reveal":
             if let path = body["path"] as? String {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -131,6 +134,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         default:
             break
         }
+    }
+
+    /// A normal Suno window inside the app. It shares cookies with the downloader,
+    /// so after signing in your own private songs download in full.
+    private func openSunoLogin() {
+        if let w = loginWindow { w.makeKeyAndOrderFront(nil); return }
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.customUserAgent = SunoClient.userAgent
+        wv.uiDelegate = self
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                         backing: .buffered, defer: false)
+        w.title = "Suno — вход (закройте окно, когда войдёте)"
+        w.appearance = NSAppearance(named: .darkAqua)
+        w.isReleasedWhenClosed = false
+        w.contentView = wv
+        w.center()
+        wv.load(URLRequest(url: URL(string: "https://suno.com/")!))
+        w.makeKeyAndOrderFront(nil)
+        loginWindow = w
+    }
+
+    // Sign-in popups (Google / Apple / Discord) open in the same view instead of a new window.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        return nil
     }
 
     private func startSuno(link: String, wantWav: Bool) {
@@ -170,12 +202,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
                 // Candidate audio URLs, best first
                 var mp3s: [String] = []
-                func add(_ u: String) { if !mp3s.contains(u) { mp3s.append(u) } }
-                page.audio.filter { $0.contains(id) }.forEach(add)
-                if let a = clip.apiAudio { add(a) }
-                add("https://audiopipe.suno.ai/?item_id=\(id)")
-                page.audio.filter { !$0.contains(id) && !$0.contains("sil-") }.forEach(add)
+                func usable(_ u: String) -> Bool {
+                    let l = u.lowercased()
+                    return l.hasPrefix("http") && !l.contains("/forbidden") && !l.contains("sil-")
+                }
+                func add(_ u: String) { if usable(u) && !mp3s.contains(u) { mp3s.append(u) } }
+                // Full-length files first; Suno's short share previews (…/clip/….m4a) only as a last resort.
+                let previews = page.audio.filter { SunoClient.isPreview($0) }
+                if let a = clip.apiAudio, !SunoClient.isPreview(a) { add(a) }
+                page.audio.filter { $0.contains(id) && !SunoClient.isPreview($0) }.forEach(add)
                 for h in ["cdn1.suno.ai", "cdn2.suno.ai"] { add("https://\(h)/\(id).mp3") }
+                add("https://audiopipe.suno.ai/?item_id=\(id)")
+                page.audio.filter { !$0.contains(id) && !SunoClient.isPreview($0) }.forEach(add)
+                previews.forEach(add)
+                if let a = clip.apiAudio, SunoClient.isPreview(a) { add(a) }
+                let minDur = clip.duration.map { max(35, $0 * 0.8) } ?? 35
 
                 var ext = "mp3"
                 var note = ""
@@ -193,7 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                         do {
                             let f = try await self.suno.download(u, minBytes: 200_000, ext: "wav")
                             let check = SunoClient.audioCheck(f)
-                            if check.silent { log.add("SILENT \(w) \(check.info)"); try? FileManager.default.removeItem(at: f); continue }
+                            if check.silent || check.seconds < minDur {
+                                log.add("REJECT \(w) \(check.info)"); try? FileManager.default.removeItem(at: f); continue
+                            }
                             tmp = f; ext = "wav"; log.add("OK \(w) \(check.info)"); break
                         } catch { log.add("FAIL \(w): \(SunoClient.short(error))") }
                     }
@@ -202,10 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if tmp == nil {
                     self.sunoEmit(["type": "status", "text": "Скачиваю MP3…"])
                     var lastError: Error = SunoError.notAvailable
+                    var previewFile: (URL, String)? = nil
                     for m in mp3s {
                         guard let u = URL(string: m) else { continue }
+                        let fileExt = SunoClient.fileExt(for: m)
                         do {
-                            let f = try await self.suno.download(u, minBytes: 20_000, ext: "mp3")
+                            let f = try await self.suno.download(u, minBytes: 20_000, ext: fileExt)
                             let check = SunoClient.audioCheck(f)
                             if check.silent {
                                 log.add("SILENT \(m) \(check.info)")
@@ -213,9 +258,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                                 lastError = SunoError.silent
                                 continue
                             }
-                            tmp = f; log.add("OK \(m) \(check.info)"); break
+                            if check.seconds > 0 && check.seconds < minDur {
+                                log.add("SHORT \(m) \(check.info) (need ≥\(Int(minDur))s)")
+                                if previewFile == nil { previewFile = (f, fileExt) } else { try? FileManager.default.removeItem(at: f) }
+                                lastError = SunoError.previewOnly
+                                continue
+                            }
+                            tmp = f; ext = fileExt; log.add("OK \(m) \(check.info)"); break
                         } catch { lastError = error; log.add("FAIL \(m): \(SunoClient.short(error))") }
                     }
+                    if tmp == nil, let pf = previewFile { try? FileManager.default.removeItem(at: pf.0) }
                     guard tmp != nil else { throw lastError }
                 }
 
@@ -272,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 // MARK: - Suno client
 
 enum SunoError: Error {
-    case badLink, notFound, notAvailable, http(Int), tooSmall, silent
+    case badLink, notFound, notAvailable, http(Int), tooSmall, silent, previewOnly
 }
 
 struct SunoClip {
@@ -283,6 +335,7 @@ struct SunoClip {
     var image: String?
     var apiAudio: String? = nil
     var titleFromAPI = false
+    var duration: Double? = nil
 }
 
 /// Step-by-step report of one download, shown on error and written to ~/Library/Logs/Max ZWSP.log
@@ -475,9 +528,13 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
             guard code == 200, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return clip }
             if let t = obj["title"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty { clip.title = t; clip.titleFromAPI = true }
             if let a = obj["audio_url"] as? String, a.hasPrefix("http") { clip.apiAudio = a }
-            if let meta = obj["metadata"] as? [String: Any], let p = meta["prompt"] as? String,
-               !p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { clip.lyrics = p }
+            if let meta = obj["metadata"] as? [String: Any] {
+                if let p = meta["prompt"] as? String, !p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { clip.lyrics = p }
+                if let d = meta["duration"] as? Double, d > 0 { clip.duration = d }
+                else if let d = meta["duration"] as? NSNumber, d.doubleValue > 0 { clip.duration = d.doubleValue }
+            }
             clip.image = (obj["image_large_url"] as? String) ?? (obj["image_url"] as? String)
+            log.add("clip api: audio=\(clip.apiAudio ?? "-") duration=\(clip.duration.map { String(format: "%.0fs", $0) } ?? "-") lyrics=\(clip.lyrics?.count ?? 0)")
         } catch {
             log.add("clip api: \(SunoClient.short(error))")
         }
@@ -577,12 +634,24 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
     }
 
     /// Decodes the file and measures its loudest sample: Suno answers some requests with a silent placeholder.
-    static func audioCheck(_ url: URL) -> (silent: Bool, info: String) {
-        guard let f = try? AVAudioFile(forReading: url) else { return (false, "(not decodable)") }
+    static func isPreview(_ u: String) -> Bool {
+        let l = u.lowercased()
+        return l.contains("cloudfront.net") && l.contains("/clip/")
+    }
+
+    static func fileExt(for u: String) -> String {
+        let path = (URL(string: u)?.path ?? u).lowercased()
+        if path.hasSuffix(".m4a") { return "m4a" }
+        if path.hasSuffix(".wav") { return "wav" }
+        return "mp3"
+    }
+
+    static func audioCheck(_ url: URL) -> (silent: Bool, seconds: Double, info: String) {
+        guard let f = try? AVAudioFile(forReading: url) else { return (false, 0, "(not decodable)") }
         let fmt = f.processingFormat
         let seconds = fmt.sampleRate > 0 ? Double(f.length) / fmt.sampleRate : 0
         let chunk: AVAudioFrameCount = 65536
-        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { return (false, "") }
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { return (false, seconds, "") }
         var peak: Float = 0
         var read: Int64 = 0
         let limit = Int64(fmt.sampleRate * 900)
@@ -599,7 +668,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
             if peak > 0.01 { break }   // clearly not silent — no need to scan further
         }
         let info = String(format: "dur=%.0fs peak=%.4f", seconds, peak)
-        return (peak < 0.003, info)
+        return (peak < 0.003, seconds, info)
     }
 
     static func short(_ error: Error) -> String {
@@ -607,6 +676,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
         case SunoError.http(let c): return "HTTP \(c)"
         case SunoError.tooSmall: return "файл слишком маленький"
         case SunoError.silent: return "тишина"
+        case SunoError.previewOnly: return "только короткое превью"
         case let e as URLError: return "URLError \(e.code.rawValue)"
         default: return String(describing: error)
         }
@@ -616,6 +686,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
         switch error {
         case SunoError.badLink: return "Это не ссылка Suno"
         case SunoError.silent: return "Suno отдал только тишину вместо песни — нажмите «Скопировать отчёт»"
+        case SunoError.previewOnly: return "Suno отдаёт по этой ссылке только 30-секундное превью — войдите в Suno (кнопка «Войти»), если песня ваша"
         case SunoError.notFound: return "Песня не найдена по этой ссылке"
         case SunoError.http(let code) where code == 403 || code == 404:
             return "Песня недоступна (приватная или ещё не готова)"
