@@ -135,40 +135,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func startSuno(link: String, wantWav: Bool) {
         sunoBusy = true
         let folder = sunoFolder
+        let log = SunoLog()
         Task { @MainActor in
             defer { self.sunoBusy = false }
             do {
                 self.sunoEmit(["type": "status", "text": "Ищу песню…"])
-                let id = try await self.suno.resolveID(link)
-                let clip = await self.suno.fetchClip(id)
+                var (id, pageURL) = try await self.suno.resolve(link)
+                log.add("id=\(id) page=\(pageURL.absoluteString)")
+
+                var clip = await self.suno.fetchClip(id, log: log)
+
+                // Open the song page like a browser (keeps the ?sh= share key, runs Suno's JS)
+                self.sunoEmit(["type": "status", "text": "Открываю страницу Suno…"])
+                let page = await SunoPageReader(host: self.webView, id: id).read(pageURL)
+                log.add("page: \(page.audio.count) audio urls, title=\(page.title ?? "-"), lyrics=\(page.lyrics?.count ?? 0), html=\(page.size)")
+                for u in page.audio.prefix(6) { log.add("  found \(u)") }
+                if id.isEmpty {
+                    let fromURL = SunoClient.firstMatch(SunoClient.uuid, in: page.finalURL ?? "")
+                    let fromAudio = page.audio.lazy.compactMap { SunoClient.firstMatch(SunoClient.uuid, in: $0) }.first
+                    guard let found = fromURL ?? fromAudio else { throw SunoError.notFound }
+                    id = found.lowercased()
+                    log.add("id from page=\(id)")
+                    clip = await self.suno.fetchClip(id, log: log)
+                }
+                if clip.titleFromAPI == false, let t = page.title, !t.isEmpty { clip.title = t }
+                if clip.lyrics == nil { clip.lyrics = page.lyrics }
+                if clip.image == nil { clip.image = page.image }
+
                 self.sunoEmit(["type": "info", "id": id, "title": clip.title,
                                "image": clip.image ?? "", "lyrics": clip.lyrics ?? ""])
+
+                await SunoPageReader.shareCookies()
+
+                // Candidate audio URLs, best first
+                var mp3s: [String] = []
+                func add(_ u: String) { if !mp3s.contains(u) { mp3s.append(u) } }
+                page.audio.filter { $0.contains(id) }.forEach(add)
+                if let a = clip.apiAudio { add(a) }
+                page.audio.filter { !$0.contains(id) && !$0.contains("sil-") }.forEach(add)
+                for h in ["cdn1.suno.ai", "cdn2.suno.ai"] { add("https://\(h)/\(id).mp3") }
 
                 var ext = "mp3"
                 var note = ""
                 var tmp: URL? = nil
+
                 if wantWav {
                     self.sunoEmit(["type": "status", "text": "Скачиваю WAV…"])
-                    for host in ["cdn1.suno.ai", "cdn2.suno.ai"] {
-                        if let u = URL(string: "https://\(host)/\(id).wav"),
-                           let f = try? await self.suno.download(u, minBytes: 200_000) {
-                            tmp = f; ext = "wav"; break
-                        }
+                    var wavs: [String] = page.audio.filter { $0.lowercased().contains(".wav") }
+                    for m in mp3s where m.contains(".mp3") {
+                        let w = m.replacingOccurrences(of: ".mp3", with: ".wav")
+                        if !wavs.contains(w) { wavs.append(w) }
+                    }
+                    for w in wavs {
+                        guard let u = URL(string: w) else { continue }
+                        do { tmp = try await self.suno.download(u, minBytes: 200_000); ext = "wav"; log.add("OK \(w)"); break }
+                        catch { log.add("FAIL \(w): \(SunoClient.short(error))") }
                     }
                     if tmp == nil { note = "WAV для этой песни в Suno ещё не создан — скачан MP3" }
                 }
                 if tmp == nil {
                     self.sunoEmit(["type": "status", "text": "Скачиваю MP3…"])
-                    var candidates = [clip.audioURL]
-                    for h in ["cdn1.suno.ai", "cdn2.suno.ai"] {
-                        let c = "https://\(h)/\(id).mp3"
-                        if !candidates.contains(c) { candidates.append(c) }
-                    }
                     var lastError: Error = SunoError.notAvailable
-                    for c in candidates {
-                        guard let u = URL(string: c) else { continue }
-                        do { tmp = try await self.suno.download(u, minBytes: 20_000); break }
-                        catch { lastError = error }
+                    for m in mp3s {
+                        guard let u = URL(string: m) else { continue }
+                        do { tmp = try await self.suno.download(u, minBytes: 20_000); log.add("OK \(m)"); break }
+                        catch { lastError = error; log.add("FAIL \(m): \(SunoClient.short(error))") }
                     }
                     guard tmp != nil else { throw lastError }
                 }
@@ -176,10 +207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let dest = SunoClient.uniqueURL(in: folder, base: SunoClient.safeName(clip.title), ext: ext)
                 try FileManager.default.moveItem(at: tmp!, to: dest)
+                log.add("saved \(dest.path)")
+                log.flush()
                 self.sunoEmit(["type": "done", "path": dest.path, "name": dest.lastPathComponent,
                                "format": ext, "note": note])
             } catch {
-                self.sunoEmit(["type": "error", "message": SunoClient.message(for: error)])
+                log.add("ERROR \(SunoClient.short(error))")
+                log.flush()
+                self.sunoEmit(["type": "error", "message": SunoClient.message(for: error), "report": log.text])
             }
         }
     }
@@ -231,6 +266,124 @@ struct SunoClip {
     var audioURL: String
     var lyrics: String?
     var image: String?
+    var apiAudio: String? = nil
+    var titleFromAPI = false
+}
+
+/// Step-by-step report of one download, shown on error and written to ~/Library/Logs/Max ZWSP.log
+final class SunoLog {
+    private(set) var lines: [String] = []
+    func add(_ l: String) { lines.append(l) }
+    var text: String { lines.joined(separator: "\n") }
+    func flush() {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Max ZWSP.log")
+        let entry = "--- \(Date())\n" + text + "\n"
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(Data(entry.utf8)); try? h.close()
+        } else {
+            try? entry.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+/// Opens a Suno song page in a hidden WKWebView (real WebKit, like a browser) and pulls
+/// the audio URLs, title, lyrics and cover out of the loaded page and its Next.js data.
+@MainActor
+final class SunoPageReader: NSObject, WKNavigationDelegate {
+    struct Result { var audio: [String] = []; var title: String?; var lyrics: String?; var image: String?; var size = 0; var finalURL: String? }
+
+    private let web: WKWebView
+    private let id: String
+    private var result = Result()
+
+    init(host: WKWebView, id: String) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
+        web.customUserAgent = SunoClient.userAgent
+        self.id = id
+        super.init()
+        // Kept inside the window (so WebKit does not throttle it) but invisible.
+        web.alphaValue = 0.0
+        web.frame = NSRect(x: 0, y: 0, width: 2, height: 2)
+        host.addSubview(web)
+    }
+
+    static func shareCookies() async {
+        // Copy suno cookies from WebKit to URLSession so CDN requests look like the page's own.
+        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        for c in cookies where c.domain.contains("suno") { HTTPCookieStorage.shared.setCookie(c) }
+    }
+
+    func read(_ url: URL) async -> Result {
+        var req = URLRequest(url: url)
+        req.setValue(SunoClient.userAgent, forHTTPHeaderField: "User-Agent")
+        web.load(req)
+        var best = Result()
+        // Poll up to ~20 s: Suno fills its data in after the first paint.
+        for i in 0..<40 {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if let r = await extract() {
+                best = r
+                let haveOwn = r.audio.contains { !self.id.isEmpty && $0.contains(self.id) }
+                if haveOwn && (r.lyrics != nil || i > 12) { break }
+                if !r.audio.isEmpty && i > 24 { break }
+            }
+        }
+        best.finalURL = web.url?.absoluteString
+        web.stopLoading()
+        web.removeFromSuperview()
+        return best
+    }
+
+    private func extract() async -> Result? {
+        let js = Self.script.replacingOccurrences(of: "__ID__", with: id)
+        let value: Any? = await withCheckedContinuation { cont in
+            web.evaluateJavaScript(js) { v, _ in cont.resume(returning: v) }
+        }
+        guard let json = value as? String, let data = json.data(using: .utf8),
+              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        var r = Result()
+        r.audio = (o["audio"] as? [String]) ?? []
+        r.title = (o["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        r.lyrics = (o["lyrics"] as? String).flatMap { $0.count > 3 ? $0 : nil }
+        r.image = (o["image"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        r.size = (o["size"] as? Int) ?? 0
+        return r
+    }
+
+    private static let script = #"""
+    (() => {
+      const id = "__ID__";
+      let chunks = "";
+      try { chunks = (self.__next_f || []).map(x => (x && typeof x[1] === "string") ? x[1] : "").join(""); } catch (e) {}
+      const html = document.documentElement ? document.documentElement.outerHTML : "";
+      const blob = html + "\n" + chunks;
+      const norm = blob.replace(/\\u002F/gi, "/").replace(/\\\//g, "/");
+      const found = [];
+      const add = u => { if (u && !found.includes(u) && !/sil-\d+\.mp3/.test(u)) found.push(u); };
+      document.querySelectorAll("audio, audio source, video source").forEach(el => add(el.currentSrc || el.src));
+      const re = /https:\/\/[^"'\s\\<>()]+?\.(?:mp3|m4a|wav)(?:\?[^"'\s\\<>()]*)?/gi;
+      let m; while ((m = re.exec(norm))) add(m[0]);
+      found.sort((a, b) => (b.includes(id) - a.includes(id)));
+      const meta = p => { const e = document.querySelector('meta[property="' + p + '"]'); return e ? e.getAttribute("content") : ""; };
+      let title = meta("og:title") || (document.title || "").replace(/\s*[|\-–]\s*Suno.*$/i, "");
+      let lyrics = "";
+      const pm = norm.match(/\\?"prompt\\?":\\?"((?:[^"\\]|\\.)*?)\\?"\s*[,}]/);
+      if (pm) {
+        let v = pm[1];
+        for (let k = 0; k < 2 && v.includes("\\"); k++) { try { v = JSON.parse('"' + v + '"'); } catch (e) { break; } }
+        lyrics = v;
+      }
+      if (!lyrics) {
+        const h = [...document.querySelectorAll("h1,h2,h3,h4,div,span,p")].find(e => /^\s*lyrics\s*$/i.test(e.textContent || ""));
+        const box = h && (h.nextElementSibling || (h.parentElement && h.parentElement.nextElementSibling));
+        if (box && box.innerText && box.innerText.length > 10) lyrics = box.innerText;
+      }
+      return JSON.stringify({ audio: found, title, lyrics, image: meta("og:image"), size: blob.length });
+    })()
+    """#
 }
 
 final class SunoClient: NSObject, URLSessionDownloadDelegate {
@@ -253,7 +406,8 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
     private func request(_ url: URL) -> URLRequest {
         var r = URLRequest(url: url)
         r.setValue(SunoClient.userAgent, forHTTPHeaderField: "User-Agent")
-        r.timeoutInterval = 30
+        r.setValue("https://suno.com/", forHTTPHeaderField: "Referer")
+        r.timeoutInterval = 60
         return r
     }
 
@@ -264,62 +418,48 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
         return String(text[r])
     }
 
-    /// Accepts suno.com/song/<uuid>, app.suno.ai/song/<uuid>, short suno.com/s/<code> links or a bare UUID.
-    func resolveID(_ link: String) async throws -> String {
+    /// Accepts suno.com/song/<uuid>?sh=…, app.suno.ai/song/<uuid>, short suno.com/s/<code> links or a bare UUID.
+    /// Returns the song id and the page URL to open (keeps the ?sh= share key).
+    func resolve(_ link: String) async throws -> (String, URL) {
         let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let id = SunoClient.firstMatch(SunoClient.uuid, in: trimmed) { return id.lowercased() }
         var s = trimmed
+        if let id = SunoClient.firstMatch(SunoClient.uuid, in: trimmed) {
+            let lower = id.lowercased()
+            if trimmed.lowercased().contains("suno."), let u = URL(string: trimmed.hasPrefix("http") ? trimmed : "https://" + trimmed) {
+                return (lower, u)
+            }
+            return (lower, URL(string: "https://suno.com/song/\(lower)")!)
+        }
         if !s.lowercased().hasPrefix("http") { s = "https://" + s }
         guard let url = URL(string: s), let host = url.host?.lowercased(),
               host.hasSuffix("suno.com") || host.hasSuffix("suno.ai") else { throw SunoError.badLink }
         let (data, resp) = try await URLSession.shared.data(for: request(url))
-        if let final = resp.url?.absoluteString, let id = SunoClient.firstMatch(SunoClient.uuid, in: final) {
-            return id.lowercased()
+        if let final = resp.url, let id = SunoClient.firstMatch(SunoClient.uuid, in: final.absoluteString) {
+            return (id.lowercased(), final)
         }
         let html = String(decoding: data, as: UTF8.self)
-        if let id = SunoClient.firstMatch("song/(" + SunoClient.uuid + ")", in: html, group: 1) { return id.lowercased() }
-        throw SunoError.notFound
+        if let id = SunoClient.firstMatch("song/(" + SunoClient.uuid + ")", in: html, group: 1) {
+            return (id.lowercased(), URL(string: "https://suno.com/song/\(id.lowercased())")!)
+        }
+        // Let the page reader follow the short link itself
+        return ("", url)
     }
 
-    func fetchClip(_ id: String) async -> SunoClip {
-        var clip = SunoClip(id: id, title: "Suno " + String(id.prefix(8)),
-                            audioURL: "https://cdn1.suno.ai/\(id).mp3", lyrics: nil, image: nil)
-
-        // 1) Suno's public clip endpoint
-        if let u = URL(string: "https://studio-api.prod.suno.com/api/clip/\(id)"),
-           let result = try? await URLSession.shared.data(for: request(u)),
-           (result.1 as? HTTPURLResponse)?.statusCode == 200,
-           let obj = (try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any] {
-            if let t = obj["title"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty { clip.title = t }
-            if let a = obj["audio_url"] as? String, a.hasPrefix("http"), a.contains(".mp3") { clip.audioURL = a }
+    func fetchClip(_ id: String, log: SunoLog) async -> SunoClip {
+        var clip = SunoClip(id: id, title: "Suno " + String(id.prefix(8)), audioURL: "", lyrics: nil, image: nil)
+        guard !id.isEmpty, let u = URL(string: "https://studio-api.prod.suno.com/api/clip/\(id)") else { return clip }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: request(u))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            log.add("clip api: HTTP \(code)")
+            guard code == 200, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return clip }
+            if let t = obj["title"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty { clip.title = t; clip.titleFromAPI = true }
+            if let a = obj["audio_url"] as? String, a.hasPrefix("http") { clip.apiAudio = a }
             if let meta = obj["metadata"] as? [String: Any], let p = meta["prompt"] as? String,
                !p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { clip.lyrics = p }
             clip.image = (obj["image_large_url"] as? String) ?? (obj["image_url"] as? String)
-            if clip.lyrics != nil { return clip }
-        }
-
-        // 2) Fallback: the public song page
-        if let u = URL(string: "https://suno.com/song/\(id)"),
-           let result = try? await URLSession.shared.data(for: request(u)) {
-            let html = String(decoding: result.0, as: UTF8.self)
-            if clip.title.hasPrefix("Suno "),
-               let t = SunoClient.firstMatch("property=\"og:title\" content=\"([^\"]+)\"", in: html, group: 1) {
-                clip.title = SunoClient.decodeEntities(t)
-            }
-            if clip.image == nil,
-               let i = SunoClient.firstMatch("property=\"og:image\" content=\"([^\"]+)\"", in: html, group: 1) {
-                clip.image = SunoClient.decodeEntities(i)
-            }
-            if clip.lyrics == nil {
-                // Next.js payload: "prompt":"..." escaped once or twice
-                for pattern in ["\\\\\"prompt\\\\\":\\\\\"((?:[^\\\\]|\\\\\\\\.)*?)\\\\\"",
-                                "\"prompt\":\"((?:[^\"\\\\]|\\\\.)*)\""] {
-                    if let raw = SunoClient.firstMatch(pattern, in: html, group: 1), raw.count > 10 {
-                        clip.lyrics = SunoClient.unescapeJSON(raw)
-                        break
-                    }
-                }
-            }
+        } catch {
+            log.add("clip api: \(SunoClient.short(error))")
         }
         return clip
     }
@@ -412,6 +552,15 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
             n += 1
         }
         return url
+    }
+
+    static func short(_ error: Error) -> String {
+        switch error {
+        case SunoError.http(let c): return "HTTP \(c)"
+        case SunoError.tooSmall: return "файл слишком маленький"
+        case let e as URLError: return "URLError \(e.code.rawValue)"
+        default: return String(describing: error)
+        }
     }
 
     static func message(for error: Error) -> String {
