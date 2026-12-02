@@ -258,6 +258,17 @@
   }
   .icon-btn:hover { background: rgba(255,255,255,0.08); color: var(--label); }
 
+  /* Inside the native macOS app: the real window chrome replaces the fake one */
+  html.native body { padding: 0; background: #1e1e20; display: block; }
+  html.native .window {
+    max-width: none; min-height: 100vh;
+    border: none; border-radius: 0; box-shadow: none;
+    background: #1e1e20;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  html.native .titlebar { display: none; }
+  html.native .content { padding-top: 14px; }
+
   @media (max-width: 520px) {
     .content { padding: 18px 16px 20px; }
   }
@@ -370,6 +381,11 @@
   }
 
   async function copyText(text) {
+    // Native macOS app bridge → NSPasteboard
+    try {
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.maxCopy;
+      if (h) { h.postMessage(text); return true; }
+    } catch (_) {}
     try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
     const ta = document.createElement('textarea');
     ta.value = text; ta.setAttribute('readonly', '');
