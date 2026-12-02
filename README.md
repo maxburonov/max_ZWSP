@@ -14,3 +14,9 @@ Har bir belgidan keyin ko'rinmas **U+200B** (zero-width space) belgisini qo'yadi
 ## Ishga tushirish
 
 Bitta fayl, hech narsa o'rnatish shart emas: `index.html` ni brauzerda oching.
+
+## macOS ilova
+
+`main`ga har push'dan keyin GitHub Actions **Max ZWSP.app** ni yig'adi va [Releases → latest](https://github.com/maxburonov/max_zwsp/releases/tag/latest) ga `Max-ZWSP-macOS.zip` qilib qo'yadi (Apple Silicon + Intel, macOS 12+).
+
+O'zingiz yig'moqchi bo'lsangiz (Mac'da, Xcode CLT bilan): `./macos/build.sh` → `build/Max ZWSP.app`.
