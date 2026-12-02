@@ -2,6 +2,7 @@
 import Cocoa
 import WebKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
     var window: NSWindow!
@@ -172,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 func add(_ u: String) { if !mp3s.contains(u) { mp3s.append(u) } }
                 page.audio.filter { $0.contains(id) }.forEach(add)
                 if let a = clip.apiAudio { add(a) }
+                add("https://audiopipe.suno.ai/?item_id=\(id)")
                 page.audio.filter { !$0.contains(id) && !$0.contains("sil-") }.forEach(add)
                 for h in ["cdn1.suno.ai", "cdn2.suno.ai"] { add("https://\(h)/\(id).mp3") }
 
@@ -182,14 +184,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if wantWav {
                     self.sunoEmit(["type": "status", "text": "Скачиваю WAV…"])
                     var wavs: [String] = page.audio.filter { $0.lowercased().contains(".wav") }
-                    for m in mp3s where m.contains(".mp3") {
+                    for m in mp3s where m.contains(".mp3") && m.contains(id) {
                         let w = m.replacingOccurrences(of: ".mp3", with: ".wav")
                         if !wavs.contains(w) { wavs.append(w) }
                     }
                     for w in wavs {
                         guard let u = URL(string: w) else { continue }
-                        do { tmp = try await self.suno.download(u, minBytes: 200_000); ext = "wav"; log.add("OK \(w)"); break }
-                        catch { log.add("FAIL \(w): \(SunoClient.short(error))") }
+                        do {
+                            let f = try await self.suno.download(u, minBytes: 200_000, ext: "wav")
+                            let check = SunoClient.audioCheck(f)
+                            if check.silent { log.add("SILENT \(w) \(check.info)"); try? FileManager.default.removeItem(at: f); continue }
+                            tmp = f; ext = "wav"; log.add("OK \(w) \(check.info)"); break
+                        } catch { log.add("FAIL \(w): \(SunoClient.short(error))") }
                     }
                     if tmp == nil { note = "WAV для этой песни в Suno ещё не создан — скачан MP3" }
                 }
@@ -198,8 +204,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     var lastError: Error = SunoError.notAvailable
                     for m in mp3s {
                         guard let u = URL(string: m) else { continue }
-                        do { tmp = try await self.suno.download(u, minBytes: 20_000); log.add("OK \(m)"); break }
-                        catch { lastError = error; log.add("FAIL \(m): \(SunoClient.short(error))") }
+                        do {
+                            let f = try await self.suno.download(u, minBytes: 20_000, ext: "mp3")
+                            let check = SunoClient.audioCheck(f)
+                            if check.silent {
+                                log.add("SILENT \(m) \(check.info)")
+                                try? FileManager.default.removeItem(at: f)
+                                lastError = SunoError.silent
+                                continue
+                            }
+                            tmp = f; log.add("OK \(m) \(check.info)"); break
+                        } catch { lastError = error; log.add("FAIL \(m): \(SunoClient.short(error))") }
                     }
                     guard tmp != nil else { throw lastError }
                 }
@@ -257,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 // MARK: - Suno client
 
 enum SunoError: Error {
-    case badLink, notFound, notAvailable, http(Int), tooSmall
+    case badLink, notFound, notAvailable, http(Int), tooSmall, silent
 }
 
 struct SunoClip {
@@ -366,6 +381,10 @@ final class SunoPageReader: NSObject, WKNavigationDelegate {
       document.querySelectorAll("audio, audio source, video source").forEach(el => add(el.currentSrc || el.src));
       const re = /https:\/\/[^"'\s\\<>()]+?\.(?:mp3|m4a|wav)(?:\?[^"'\s\\<>()]*)?/gi;
       let m; while ((m = re.exec(norm))) add(m[0]);
+      const re2 = /audio_url\\?"\s*:\s*\\?"(https?:[^"\\\s]+)/gi;
+      while ((m = re2.exec(norm))) add(m[1]);
+      const re3 = /https:\/\/audiopipe\.suno\.ai\/\?item_id=[0-9a-f-]{36}/gi;
+      while ((m = re3.exec(norm))) add(m[0]);
       found.sort((a, b) => (b.includes(id) - a.includes(id)));
       const meta = p => { const e = document.querySelector('meta[property="' + p + '"]'); return e ? e.getAttribute("content") : ""; };
       let title = meta("og:title") || (document.title || "").replace(/\s*[|\-–]\s*Suno.*$/i, "");
@@ -395,6 +414,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var minBytes: Int64 = 0
+    private var pendingExt = "mp3"
     private var lastPercent = -1
 
     init(emit: @escaping ([String: Any]) -> Void) {
@@ -487,11 +507,12 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
     }
 
     /// Downloads to a temp file, reporting progress. Fails on non-200 or a suspiciously small file.
-    func download(_ url: URL, minBytes: Int64) async throws -> URL {
+    func download(_ url: URL, minBytes: Int64, ext: String) async throws -> URL {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
             lock.lock()
             self.continuation = cont
             self.minBytes = minBytes
+            self.pendingExt = ext
             self.lastPercent = -1
             lock.unlock()
             session.downloadTask(with: request(url)).resume()
@@ -524,7 +545,8 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
             }
             let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
             if size < minBytes { throw SunoError.tooSmall }
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            lock.lock(); let e = pendingExt; lock.unlock()
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(e)
             try FileManager.default.moveItem(at: location, to: tmp)
             finish(.success(tmp))
         } catch {
@@ -554,10 +576,37 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
         return url
     }
 
+    /// Decodes the file and measures its loudest sample: Suno answers some requests with a silent placeholder.
+    static func audioCheck(_ url: URL) -> (silent: Bool, info: String) {
+        guard let f = try? AVAudioFile(forReading: url) else { return (false, "(not decodable)") }
+        let fmt = f.processingFormat
+        let seconds = fmt.sampleRate > 0 ? Double(f.length) / fmt.sampleRate : 0
+        let chunk: AVAudioFrameCount = 65536
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { return (false, "") }
+        var peak: Float = 0
+        var read: Int64 = 0
+        let limit = Int64(fmt.sampleRate * 900)
+        while read < f.length && read < limit {
+            do { try f.read(into: buf, frameCount: chunk) } catch { break }
+            if buf.frameLength == 0 { break }
+            read += Int64(buf.frameLength)
+            if let ch = buf.floatChannelData {
+                for c in 0..<Int(fmt.channelCount) {
+                    let p = ch[c]
+                    for i in 0..<Int(buf.frameLength) { let v = abs(p[i]); if v > peak { peak = v } }
+                }
+            }
+            if peak > 0.01 { break }   // clearly not silent — no need to scan further
+        }
+        let info = String(format: "dur=%.0fs peak=%.4f", seconds, peak)
+        return (peak < 0.003, info)
+    }
+
     static func short(_ error: Error) -> String {
         switch error {
         case SunoError.http(let c): return "HTTP \(c)"
         case SunoError.tooSmall: return "файл слишком маленький"
+        case SunoError.silent: return "тишина"
         case let e as URLError: return "URLError \(e.code.rawValue)"
         default: return String(describing: error)
         }
@@ -566,6 +615,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
     static func message(for error: Error) -> String {
         switch error {
         case SunoError.badLink: return "Это не ссылка Suno"
+        case SunoError.silent: return "Suno отдал только тишину вместо песни — нажмите «Скопировать отчёт»"
         case SunoError.notFound: return "Песня не найдена по этой ссылке"
         case SunoError.http(let code) where code == 403 || code == 404:
             return "Песня недоступна (приватная или ещё не готова)"
