@@ -10,7 +10,14 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Several runner types in parallel: whichever gets a machine first publishes.
+    # (The app is universal — any of them produces the same Apple Silicon + Intel build.)
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel, macos-15, macos-13]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -24,17 +31,13 @@ jobs:
           sleep 5
           kill -0 $PID && echo "App is running" && kill $PID
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Max-ZWSP-macOS
-          path: build/Max-ZWSP-macOS.zip
-
-      - name: Publish release "latest"
+      - name: Publish to release "latest"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest build/Max-ZWSP-macOS.zip \
-            --title "Max ZWSP 1.0.${{ github.run_number }}" \
-            --notes "macOS app (Apple Silicon + Intel). Unzip and drag Max ZWSP.app to Applications." \
-            --target "${{ github.sha }}"
+          gh release view latest >/dev/null 2>&1 || \
+            gh release create latest --title "Max ZWSP" \
+              --notes "macOS app (Apple Silicon + Intel, macOS 12+). Unzip and drag Max ZWSP.app to Applications." \
+              --target "${{ github.sha }}" || true
+          gh release upload latest build/Max-ZWSP-macOS.zip --clobber
+          gh release edit latest --title "Max ZWSP 1.0.${{ github.run_number }}"
