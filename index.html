@@ -334,7 +334,7 @@
   .bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .15s ease; }
   .bar.indeterminate i { width: 35%; animation: slide 1.1s ease-in-out infinite; }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
-  .suno-card .act { flex-shrink: 0; }
+  .suno-card .act { flex-shrink: 0; display: flex; gap: 6px; }
   .suno-card .act button { padding: 5px 10px; font-size: 12px; }
 
   @media (max-width: 520px) {
@@ -374,7 +374,7 @@
               <div class="s" id="sunoS">…</div>
               <div class="bar" id="sunoBar"><i></i></div>
             </div>
-            <div class="act"><button class="btn-secondary" id="sunoReveal" type="button" hidden>Показать в Finder</button></div>
+            <div class="act"><button class="btn-secondary" id="sunoReveal" type="button" hidden>Показать в Finder</button><button class="btn-secondary" id="sunoReport" type="button" hidden>Скопировать отчёт</button></div>
           </div>
         </div>
       </section>
@@ -629,7 +629,8 @@
     const urlIn = $('sunoUrl'), btn = $('sunoBtn'), folderEl = $('sunoFolder');
     const box = $('sunoStatus'), img = $('sunoImg'), tEl = $('sunoT'), sEl = $('sunoS');
     const bar = $('sunoBar'), barFill = bar.querySelector('i'), reveal = $('sunoReveal');
-    let fmt = 'mp3', busy = false, lastPath = '';
+    let fmt = 'mp3', busy = false, lastPath = '', lastReport = '';
+    const reportBtn = $('sunoReport');
     try { fmt = localStorage.getItem('maxzwsp.sunoFmt') || 'mp3'; } catch (_) {}
 
     const segBtns = document.querySelectorAll('.seg button');
@@ -650,6 +651,7 @@
       setBusy(true);
       box.classList.add('show');
       reveal.hidden = true;
+      reportBtn.hidden = true;
       img.removeAttribute('src');
       tEl.textContent = 'Suno';
       status('Ищу песню…');
@@ -693,6 +695,8 @@
           setBusy(false);
           bar.hidden = true;
           status(ev.message, 'err');
+          lastReport = ev.report || '';
+          reportBtn.hidden = !lastReport;
           showToast(ev.message, true);
           break;
       }
@@ -706,6 +710,10 @@
     }, 0));
     $('sunoFolderBtn').addEventListener('click', () => sunoBridge.postMessage({ action: 'chooseFolder' }));
     reveal.addEventListener('click', () => { if (lastPath) sunoBridge.postMessage({ action: 'reveal', path: lastPath }); });
+    reportBtn.addEventListener('click', async () => {
+      const ok = await copyText('Max ZWSP — Suno report\n' + lastReport);
+      showToast(ok ? 'Отчёт скопирован — отправьте его Claude' : 'Не удалось скопировать', !ok);
+    });
     sunoBridge.postMessage({ action: 'init' });
   }
 
