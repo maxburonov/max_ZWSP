@@ -10,7 +10,7 @@ rm -rf "$OUT"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Binary (universal)
 for arch in arm64 x86_64; do
   swiftc -O -target "$arch-apple-macos12.0" macos/main.swift -o "$OUT/MaxZWSP-$arch" \
-    -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers
+    -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers -framework AVFoundation
 done
 lipo -create "$OUT/MaxZWSP-arm64" "$OUT/MaxZWSP-x86_64" -output "$APP/Contents/MacOS/MaxZWSP"
 rm "$OUT"/MaxZWSP-*
