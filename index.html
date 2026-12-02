@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>Max ZWSP</title>
+<style>
+  :root {
+    --bg: #000000;
+    --window: rgba(30, 30, 32, 0.72);
+    --field: rgba(255, 255, 255, 0.05);
+    --field-focus: rgba(255, 255, 255, 0.08);
+    --separator: rgba(255, 255, 255, 0.09);
+    --label: rgba(255, 255, 255, 0.92);
+    --secondary: rgba(235, 235, 245, 0.6);
+    --tertiary: rgba(235, 235, 245, 0.3);
+    --blue: #0a84ff;
+    --green: #30d158;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, rgba(10,132,255,0.18), transparent 60%),
+      radial-gradient(900px 500px at 110% 110%, rgba(191,90,242,0.14), transparent 60%),
+      var(--bg);
+    color: var(--label);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+
+  .window {
+    width: 100%;
+    max-width: 760px;
+    background: var(--window);
+    backdrop-filter: blur(40px) saturate(180%);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    border-radius: 14px;
+    box-shadow:
+      0 0 0 0.5px rgba(0,0,0,0.8),
+      0 30px 80px rgba(0,0,0,0.6),
+      inset 0 0.5px 0 rgba(255,255,255,0.1);
+    overflow: hidden;
+  }
+
+  .titlebar {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    border-bottom: 0.5px solid var(--separator);
+    position: relative;
+  }
+  .lights { display: flex; gap: 8px; }
+  .lights span {
+    width: 12px; height: 12px; border-radius: 50%;
+    box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.25);
+  }
+  .lights span:nth-child(1) { background: #ff5f57; }
+  .lights span:nth-child(2) { background: #febc2e; }
+  .lights span:nth-child(3) { background: #28c840; }
+  .titlebar h1 {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--secondary);
+    letter-spacing: 0.01em;
+  }
+
+  .content { padding: 22px 24px 24px; }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 0 0 8px 2px;
+  }
+  .section-head label, .section-head .title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--tertiary);
+  }
+  .section-head .count {
+    font-size: 11px;
+    color: var(--tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  textarea {
+    width: 100%;
+    min-height: 170px;
+    background: var(--field);
+    border: 0.5px solid var(--separator);
+    border-radius: var(--radius);
+    color: var(--label);
+    padding: 14px 16px;
+    font: 14px/1.55 inherit;
+    font-family: inherit;
+    resize: vertical;
+    transition: background .15s, box-shadow .15s, border-color .15s;
+  }
+  textarea::placeholder { color: var(--tertiary); }
+  textarea:focus {
+    outline: none;
+    background: var(--field-focus);
+    border-color: rgba(10,132,255,0.6);
+    box-shadow: 0 0 0 3.5px rgba(10,132,255,0.28);
+  }
+  textarea[readonly] { cursor: text; }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 0 22px;
+    flex-wrap: wrap;
+  }
+
+  .buttons { display: flex; gap: 8px; }
+  button {
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    border-radius: 7px;
+    padding: 7px 16px;
+    cursor: pointer;
+    border: none;
+    transition: filter .12s, transform .08s, background .15s;
+  }
+  button:active { transform: scale(0.97); }
+  button:focus-visible { outline: none; box-shadow: 0 0 0 3.5px rgba(10,132,255,0.45); }
+  .btn-primary {
+    background: linear-gradient(180deg, #2a93ff 0%, #0a7aff 100%);
+    color: #fff;
+    box-shadow: inset 0 0.5px 0 rgba(255,255,255,0.25), 0 1px 2px rgba(0,0,0,0.4);
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-secondary {
+    background: rgba(255,255,255,0.1);
+    color: var(--label);
+    box-shadow: inset 0 0.5px 0 rgba(255,255,255,0.12), 0 1px 2px rgba(0,0,0,0.3);
+  }
+  .btn-secondary:hover { background: rgba(255,255,255,0.15); }
+  .btn-secondary:disabled { opacity: 0.4; cursor: default; transform: none; }
+
+  .out-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+  }
+
+  .toast {
+    position: fixed;
+    top: 24px;
+    left: 50%;
+    transform: translate(-50%, -12px) scale(0.96);
+    background: rgba(44,44,46,0.85);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    color: var(--label);
+    padding: 9px 16px 9px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    opacity: 0;
+    pointer-events: none;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    transition: opacity .2s ease, transform .25s cubic-bezier(.3,.7,.4,1);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .toast .dot {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--green);
+    display: grid; place-items: center;
+    font-size: 11px; color: #000; font-weight: 700;
+  }
+  .toast.warn .dot { background: #ff9f0a; }
+
+  .drop-wrap { position: relative; }
+  .drop-wrap .drop-hint {
+    position: absolute; inset: 0;
+    border-radius: var(--radius);
+    border: 1.5px dashed rgba(10,132,255,0.8);
+    background: rgba(10,132,255,0.12);
+    display: grid; place-items: center;
+    font-size: 14px; font-weight: 500; color: #fff;
+    opacity: 0; pointer-events: none;
+    transition: opacity .12s ease;
+  }
+  .drop-wrap.dragging .drop-hint { opacity: 1; }
+  .btn-secondary svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; }
+
+  .history { margin-top: 26px; }
+  .link-btn {
+    background: none; border: none; padding: 0;
+    color: var(--blue); font-size: 12px; font-weight: 500; cursor: pointer;
+    box-shadow: none;
+  }
+  .link-btn:hover { text-decoration: underline; filter: none; }
+  .hist-list {
+    list-style: none; margin: 0; padding: 0;
+    background: var(--field);
+    border: 0.5px solid var(--separator);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .hist-empty {
+    padding: 16px; font-size: 13px; color: var(--tertiary); text-align: center;
+  }
+  .hist-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px 10px 16px;
+    border-top: 0.5px solid var(--separator);
+  }
+  .hist-item:first-child { border-top: none; }
+  .hist-item:hover { background: rgba(255,255,255,0.03); }
+  .hist-main {
+    flex: 1; min-width: 0; cursor: pointer;
+    background: none; border: none; padding: 0; text-align: left; box-shadow: none;
+    color: inherit; font: inherit;
+  }
+  .hist-main:hover { filter: none; }
+  .hist-main:active { transform: none; }
+  .hist-text {
+    display: block; font-size: 13px; color: var(--label);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hist-meta {
+    display: block; margin-top: 2px;
+    font-size: 11px; color: var(--tertiary); font-variant-numeric: tabular-nums;
+  }
+  .hist-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .hist-actions button { padding: 5px 10px; font-size: 12px; }
+  .icon-btn {
+    width: 26px; height: 26px; padding: 0 !important;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    background: transparent; color: var(--tertiary); box-shadow: none;
+    font-size: 15px; line-height: 1;
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.08); color: var(--label); }
+
+  @media (max-width: 520px) {
+    .content { padding: 18px 16px 20px; }
+  }
+</style>
+</head>
+<body>
+  <main class="window">
+    <div class="titlebar">
+      <div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h1>Max ZWSP</h1>
+    </div>
+
+    <div class="content">
+      <div class="section-head">
+        <label for="input">Исходный текст</label>
+        <span class="count" id="inCount">0 символов</span>
+      </div>
+      <div class="drop-wrap" id="dropWrap">
+        <textarea id="input" placeholder="Вставьте текст или перетащите сюда .txt файл" spellcheck="false"></textarea>
+        <div class="drop-hint">Отпустите файл, чтобы загрузить</div>
+      </div>
+
+      <div class="toolbar">
+        <div class="buttons">
+          <button class="btn-secondary" id="openBtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5V12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 12V6.5A1.5 1.5 0 0 0 12.5 5H8L6.5 3h-3A1.5 1.5 0 0 0 2 4.5z"/></svg>Открыть файл</button>
+          <input type="file" id="fileInput" accept=".txt,.text,.md,.lrc,.srt,text/plain" hidden>
+        </div>
+        <div class="buttons">
+          <button class="btn-secondary" id="clearBtn" type="button">Очистить</button>
+          <button class="btn-primary" id="copyBtn" type="button">Копировать результат</button>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <label for="output">Результат (U+200B после каждого символа)</label>
+        <span class="count" id="outCount">0 вставлено</span>
+      </div>
+      <textarea id="output" readonly placeholder="Здесь появится результат" spellcheck="false"></textarea>
+
+      <section class="history" aria-labelledby="histTitle">
+        <div class="section-head">
+          <span class="title" id="histTitle">История</span>
+          <button class="link-btn" id="histClear" type="button" hidden>Очистить историю</button>
+        </div>
+        <ul class="hist-list" id="histList"></ul>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span class="dot">✓</span><span id="toastText">Скопировано</span></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const input = $('input'), output = $('output');
+  const clearBtn = $('clearBtn'), copyBtn = $('copyBtn');
+  const inCount = $('inCount'), outCount = $('outCount');
+  const toast = $('toast'), toastText = $('toastText');
+
+  const ZWSP = '\u200B';
+
+  // Split into user-perceived characters (grapheme clusters) so emoji
+  // with skin tones, flags and accented letters are never broken apart.
+  const segmenter = (typeof Intl !== 'undefined' && Intl.Segmenter)
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+  function graphemes(text) {
+    if (segmenter) return Array.from(segmenter.segment(text), s => s.segment);
+    return Array.from(text); // fallback: code points
+  }
+
+  function plural(n, one, few, many) {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  }
+
+  function process() {
+    // Strip ZWSP already present so re-processed text is not doubled
+    const parts = graphemes(input.value.replace(/\u200B/g, ''));
+    const out = new Array(parts.length);
+    let inserted = 0;
+    for (let i = 0; i < parts.length; i++) {
+      out[i] = parts[i] + ZWSP;
+      inserted++;
+    }
+    output.value = out.join('');
+    const n = parts.length;
+    inCount.textContent = n + ' ' + plural(n, 'символ', 'символа', 'символов');
+    outCount.textContent = inserted + ' вставлено';
+    copyBtn.disabled = n === 0;
+  }
+
+  let timer;
+  function scheduleProcess() {
+    clearTimeout(timer);
+    timer = setTimeout(process, input.value.length > 50000 ? 150 : 0);
+  }
+
+  let toastTimer;
+  function showToast(msg, warn) {
+    toastText.textContent = msg;
+    toast.classList.toggle('warn', !!warn);
+    toast.querySelector('.dot').textContent = warn ? '!' : '✓';
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1600);
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand && document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+    return !!ok;
+  }
+
+  async function copy() {
+    if (!output.value) { showToast('Сначала вставьте текст', true); return; }
+    addHistory(output.value);
+    if (await copyText(output.value)) { showToast('Скопировано'); return; }
+    // Last resort: select the result so the user can press ⌘C
+    output.focus();
+    output.select();
+    showToast('Выделено — нажмите ⌘C', true);
+  }
+
+  /* ---------- File open / drag & drop ---------- */
+  const MAX_FILE = 5 * 1024 * 1024;
+  const openBtn = $('openBtn'), fileInput = $('fileInput'), dropWrap = $('dropWrap');
+
+  async function loadFile(file) {
+    if (!file) return;
+    if (file.size > MAX_FILE) { showToast('Файл больше 5 МБ', true); return; }
+    const isText = /^text\//.test(file.type) || /\.(txt|text|md|lrc|srt)$/i.test(file.name);
+    if (!isText) { showToast('Нужен текстовый файл (.txt)', true); return; }
+    try {
+      let text = await file.text();
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // drop BOM
+      input.value = text;
+      process();
+      showToast('Загружен: ' + file.name);
+    } catch (_) {
+      showToast('Не удалось прочитать файл', true);
+    }
+  }
+
+  openBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => { loadFile(fileInput.files[0]); fileInput.value = ''; });
+
+  let dragDepth = 0;
+  const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  dropWrap.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; dropWrap.classList.add('dragging'); });
+  dropWrap.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  dropWrap.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropWrap.classList.remove('dragging'); });
+  dropWrap.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; dropWrap.classList.remove('dragging');
+    loadFile(e.dataTransfer.files[0]);
+  });
+  // Stop the browser from opening a file dropped elsewhere on the page
+  window.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', e => { if (hasFiles(e)) e.preventDefault(); });
+
+  /* ---------- History (last 10, kept in this browser) ---------- */
+  const HIST_KEY = 'maxzwsp.history.v1', HIST_MAX = 10, HIST_ITEM_MAX = 300000;
+  const histList = $('histList'), histClear = $('histClear');
+  let history = [];
+
+  function loadHistory() {
+    try { history = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); }
+    catch (_) { history = []; }
+    if (!Array.isArray(history)) history = [];
+  }
+  function saveHistory() {
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(history)); }
+    catch (_) {
+      // Storage full or unavailable: drop oldest entries and retry once
+      try { history = history.slice(0, 3); localStorage.setItem(HIST_KEY, JSON.stringify(history)); } catch (__) {}
+    }
+  }
+  function addHistory(result) {
+    if (result.length > HIST_ITEM_MAX) return;
+    history = history.filter(h => h.r !== result);
+    history.unshift({ r: result, t: Date.now() });
+    history = history.slice(0, HIST_MAX);
+    saveHistory();
+    renderHistory();
+  }
+
+  function fmtTime(ts) {
+    const d = new Date(ts), now = new Date();
+    const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return 'сегодня, ' + hm;
+    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + hm;
+  }
+
+  function renderHistory() {
+    histList.textContent = '';
+    histClear.hidden = history.length === 0;
+    if (!history.length) {
+      const li = document.createElement('li');
+      li.className = 'hist-empty';
+      li.textContent = 'Здесь будут последние 10 скопированных результатов';
+      histList.appendChild(li);
+      return;
+    }
+    history.forEach((h, i) => {
+      const plain = h.r.replace(/\u200B/g, '');
+      const n = graphemes(plain).length;
+
+      const li = document.createElement('li');
+      li.className = 'hist-item';
+
+      const main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'hist-main';
+      main.title = 'Загрузить в редактор';
+      const txt = document.createElement('span');
+      txt.className = 'hist-text';
+      txt.textContent = plain.replace(/\s+/g, ' ').trim().slice(0, 140) || '(пробелы)';
+      const meta = document.createElement('span');
+      meta.className = 'hist-meta';
+      meta.textContent = fmtTime(h.t) + ' · ' + n + ' ' + plural(n, 'символ', 'символа', 'символов');
+      main.append(txt, meta);
+      main.addEventListener('click', () => { input.value = plain; process(); input.focus(); showToast('Загружено из истории'); });
+
+      const actions = document.createElement('div');
+      actions.className = 'hist-actions';
+      const cp = document.createElement('button');
+      cp.type = 'button'; cp.className = 'btn-secondary'; cp.textContent = 'Копировать';
+      cp.addEventListener('click', async () => {
+        const ok = await copyText(h.r); showToast(ok ? 'Скопировано' : 'Не удалось скопировать', !ok);
+      });
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'icon-btn'; del.textContent = '×';
+      del.setAttribute('aria-label', 'Удалить из истории');
+      del.addEventListener('click', () => { history.splice(i, 1); saveHistory(); renderHistory(); });
+      actions.append(cp, del);
+
+      li.append(main, actions);
+      histList.appendChild(li);
+    });
+  }
+
+  histClear.addEventListener('click', () => { history = []; saveHistory(); renderHistory(); });
+  loadHistory();
+  renderHistory();
+
+  input.addEventListener('input', scheduleProcess);
+  copyBtn.addEventListener('click', copy);
+  clearBtn.addEventListener('click', () => {
+    input.value = '';
+    process();
+    input.focus();
+  });
+
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+      e.preventDefault();
+      copy();
+    }
+  });
+
+  process();
+})();
+</script>
+</body>
+</html>
