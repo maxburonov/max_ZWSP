@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark">
 <title>Max ZWSP</title>
+<script>
+  // Inside the native macOS app the WebKit bridge exists before any page script runs.
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.maxCopy)
+      document.documentElement.classList.add('native');
+  } catch (_) {}
+</script>
 <style>
   :root {
     --bg: #000000;
@@ -269,6 +276,67 @@
   html.native .titlebar { display: none; }
   html.native .content { padding-top: 14px; }
 
+  /* Suno downloader — only inside the native app (a web page can't reach Suno) */
+  .suno { display: none; margin-bottom: 22px; }
+  html.native .suno { display: block; }
+  .suno-row { display: flex; gap: 8px; }
+  .suno-row input[type=text] {
+    flex: 1; min-width: 0;
+    background: var(--field);
+    border: 0.5px solid var(--separator);
+    border-radius: 8px;
+    color: var(--label);
+    padding: 8px 12px;
+    font: inherit; font-size: 13px;
+    transition: background .15s, box-shadow .15s, border-color .15s;
+  }
+  .suno-row input[type=text]::placeholder { color: var(--tertiary); }
+  .suno-row input[type=text]:focus {
+    outline: none; background: var(--field-focus);
+    border-color: rgba(10,132,255,0.6);
+    box-shadow: 0 0 0 3.5px rgba(10,132,255,0.28);
+  }
+  .seg {
+    display: inline-flex; padding: 2px; gap: 2px;
+    background: rgba(118,118,128,0.24); border-radius: 8px;
+  }
+  .seg button {
+    background: transparent; box-shadow: none; color: var(--secondary);
+    padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 600;
+  }
+  .seg button[aria-pressed="true"] {
+    background: rgba(255,255,255,0.18); color: var(--label);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.35);
+  }
+  .seg button:active { transform: none; }
+  .suno-sub {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    margin-top: 8px; font-size: 12px; color: var(--tertiary);
+  }
+  .suno-sub .folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .suno-status { margin-top: 12px; display: none; }
+  .suno-status.show { display: block; }
+  .suno-card {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--field); border: 0.5px solid var(--separator);
+    border-radius: var(--radius); padding: 10px 12px;
+  }
+  .suno-card img {
+    width: 44px; height: 44px; border-radius: 8px; object-fit: cover;
+    background: rgba(255,255,255,0.06); flex-shrink: 0;
+  }
+  .suno-card .info { flex: 1; min-width: 0; }
+  .suno-card .t { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .suno-card .s { font-size: 12px; color: var(--secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .suno-card .s.err { color: #ff6961; }
+  .suno-card .s.ok { color: var(--green); }
+  .bar { height: 3px; border-radius: 2px; background: rgba(255,255,255,0.08); margin-top: 7px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .15s ease; }
+  .bar.indeterminate i { width: 35%; animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .suno-card .act { flex-shrink: 0; }
+  .suno-card .act button { padding: 5px 10px; font-size: 12px; }
+
   @media (max-width: 520px) {
     .content { padding: 18px 16px 20px; }
   }
@@ -282,6 +350,35 @@
     </div>
 
     <div class="content">
+      <section class="suno" aria-labelledby="sunoTitle">
+        <div class="section-head">
+          <span class="title" id="sunoTitle">Скачать из Suno</span>
+          <div class="seg" role="group" aria-label="Формат">
+            <button type="button" data-fmt="mp3" aria-pressed="true">MP3</button>
+            <button type="button" data-fmt="wav" aria-pressed="false">WAV</button>
+          </div>
+        </div>
+        <div class="suno-row">
+          <input type="text" id="sunoUrl" placeholder="Ссылка на песню: suno.com/s/… или suno.com/song/…" spellcheck="false" autocomplete="off">
+          <button class="btn-primary" id="sunoBtn" type="button">Скачать</button>
+        </div>
+        <div class="suno-sub">
+          <span class="folder" id="sunoFolder">Папка: …</span>
+          <button class="link-btn" id="sunoFolderBtn" type="button">Изменить</button>
+        </div>
+        <div class="suno-status" id="sunoStatus" role="status" aria-live="polite">
+          <div class="suno-card">
+            <img id="sunoImg" alt="">
+            <div class="info">
+              <div class="t" id="sunoT">Suno</div>
+              <div class="s" id="sunoS">…</div>
+              <div class="bar" id="sunoBar"><i></i></div>
+            </div>
+            <div class="act"><button class="btn-secondary" id="sunoReveal" type="button" hidden>Показать в Finder</button></div>
+          </div>
+        </div>
+      </section>
+
       <div class="section-head">
         <label for="input">Исходный текст</label>
         <span class="count" id="inCount">0 символов</span>
@@ -526,6 +623,92 @@
   }
 
   histClear.addEventListener('click', () => { history = []; saveHistory(); renderHistory(); });
+  /* ---------- Suno (native app only) ---------- */
+  const sunoBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.maxSuno;
+  if (sunoBridge) {
+    const urlIn = $('sunoUrl'), btn = $('sunoBtn'), folderEl = $('sunoFolder');
+    const box = $('sunoStatus'), img = $('sunoImg'), tEl = $('sunoT'), sEl = $('sunoS');
+    const bar = $('sunoBar'), barFill = bar.querySelector('i'), reveal = $('sunoReveal');
+    let fmt = 'mp3', busy = false, lastPath = '';
+    try { fmt = localStorage.getItem('maxzwsp.sunoFmt') || 'mp3'; } catch (_) {}
+
+    const segBtns = document.querySelectorAll('.seg button');
+    function setFmt(f) {
+      fmt = f;
+      segBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.fmt === f)));
+      try { localStorage.setItem('maxzwsp.sunoFmt', f); } catch (_) {}
+    }
+    segBtns.forEach(b => b.addEventListener('click', () => setFmt(b.dataset.fmt)));
+    setFmt(fmt);
+
+    function setBusy(b) { busy = b; btn.disabled = b; btn.textContent = b ? 'Скачиваю…' : 'Скачать'; }
+    function status(text, cls) { sEl.textContent = text; sEl.className = 's' + (cls ? ' ' + cls : ''); }
+
+    function start() {
+      const url = urlIn.value.trim();
+      if (!url || busy) { if (!url) urlIn.focus(); return; }
+      setBusy(true);
+      box.classList.add('show');
+      reveal.hidden = true;
+      img.removeAttribute('src');
+      tEl.textContent = 'Suno';
+      status('Ищу песню…');
+      bar.hidden = false; bar.classList.add('indeterminate'); barFill.style.width = '';
+      sunoBridge.postMessage({ action: 'download', url, format: fmt });
+    }
+
+    window.maxSunoEvent = ev => {
+      switch (ev.type) {
+        case 'folder':
+          folderEl.textContent = 'Папка: ' + ev.path;
+          folderEl.title = ev.path;
+          break;
+        case 'status':
+          status(ev.text);
+          break;
+        case 'info':
+          tEl.textContent = ev.title || 'Suno';
+          if (ev.image) img.src = ev.image;
+          if (ev.lyrics) {
+            input.value = ev.lyrics;
+            process();
+            showToast('Текст песни загружен в редактор');
+          }
+          break;
+        case 'progress':
+          bar.classList.remove('indeterminate');
+          barFill.style.width = ev.p + '%';
+          status('Скачиваю… ' + ev.p + '%');
+          break;
+        case 'done':
+          setBusy(false);
+          lastPath = ev.path;
+          bar.hidden = true;
+          status(ev.note ? ev.note + ': ' + ev.name : 'Сохранено: ' + ev.name, ev.note ? '' : 'ok');
+          reveal.hidden = false;
+          urlIn.value = '';
+          showToast(ev.note ? 'Скачан MP3 (WAV нет)' : 'Скачано: ' + ev.format.toUpperCase(), !!ev.note);
+          break;
+        case 'error':
+          setBusy(false);
+          bar.hidden = true;
+          status(ev.message, 'err');
+          showToast(ev.message, true);
+          break;
+      }
+    };
+
+    btn.addEventListener('click', start);
+    urlIn.addEventListener('keydown', e => { if (e.key === 'Enter') start(); });
+    // Pasting a Suno link starts the download right away
+    urlIn.addEventListener('paste', () => setTimeout(() => {
+      if (/suno\.(com|ai)\//i.test(urlIn.value)) start();
+    }, 0));
+    $('sunoFolderBtn').addEventListener('click', () => sunoBridge.postMessage({ action: 'chooseFolder' }));
+    reveal.addEventListener('click', () => { if (lastPath) sunoBridge.postMessage({ action: 'reveal', path: lastPath }); });
+    sunoBridge.postMessage({ action: 'init' });
+  }
+
   loadHistory();
   renderHistory();
 
