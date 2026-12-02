@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var webView: WKWebView!
     lazy var suno = SunoClient(emit: { [weak self] in self?.sunoEmit($0) })
     var sunoBusy = false
-    var loginWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -121,8 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 UserDefaults.standard.set(url.path, forKey: "sunoFolder")
                 self.sunoEmit(["type": "folder", "path": url.path])
             }
-        case "login":
-            openSunoLogin()
         case "reveal":
             if let path = body["path"] as? String {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -134,28 +131,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         default:
             break
         }
-    }
-
-    /// A normal Suno window inside the app. It shares cookies with the downloader,
-    /// so after signing in your own private songs download in full.
-    private func openSunoLogin() {
-        if let w = loginWindow { w.makeKeyAndOrderFront(nil); return }
-        let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
-        let wv = WKWebView(frame: .zero, configuration: cfg)
-        wv.customUserAgent = SunoClient.userAgent
-        wv.uiDelegate = self
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                         backing: .buffered, defer: false)
-        w.title = "Suno — вход (закройте окно, когда войдёте)"
-        w.appearance = NSAppearance(named: .darkAqua)
-        w.isReleasedWhenClosed = false
-        w.contentView = wv
-        w.center()
-        wv.load(URLRequest(url: URL(string: "https://suno.com/")!))
-        w.makeKeyAndOrderFront(nil)
-        loginWindow = w
     }
 
     // Sign-in popups (Google / Apple / Discord) open in the same view instead of a new window.
@@ -686,7 +661,7 @@ final class SunoClient: NSObject, URLSessionDownloadDelegate {
         switch error {
         case SunoError.badLink: return "Это не ссылка Suno"
         case SunoError.silent: return "Suno отдал только тишину вместо песни — нажмите «Скопировать отчёт»"
-        case SunoError.previewOnly: return "Suno отдаёт по этой ссылке только 30-секундное превью — войдите в Suno (кнопка «Войти»), если песня ваша"
+        case SunoError.previewOnly: return "По этой ссылке Suno отдаёт только 30-секундное превью — откройте доступ к песне (Public) и попробуйте снова"
         case SunoError.notFound: return "Песня не найдена по этой ссылке"
         case SunoError.http(let code) where code == 403 || code == 404:
             return "Песня недоступна (приватная или ещё не готова)"

@@ -364,10 +364,7 @@
         </div>
         <div class="suno-sub">
           <span class="folder" id="sunoFolder">Папка: …</span>
-          <span style="display:flex;gap:14px;flex-shrink:0">
-            <button class="link-btn" id="sunoLoginBtn" type="button">Войти в Suno</button>
-            <button class="link-btn" id="sunoFolderBtn" type="button">Изменить папку</button>
-          </span>
+          <button class="link-btn" id="sunoFolderBtn" type="button">Изменить папку</button>
         </div>
         <div class="suno-status" id="sunoStatus" role="status" aria-live="polite">
           <div class="suno-card">
@@ -712,7 +709,6 @@
       if (/suno\.(com|ai)\//i.test(urlIn.value)) start();
     }, 0));
     $('sunoFolderBtn').addEventListener('click', () => sunoBridge.postMessage({ action: 'chooseFolder' }));
-    $('sunoLoginBtn').addEventListener('click', () => sunoBridge.postMessage({ action: 'login' }));
     reveal.addEventListener('click', () => { if (lastPath) sunoBridge.postMessage({ action: 'reveal', path: lastPath }); });
     reportBtn.addEventListener('click', async () => {
       const ok = await copyText('Max ZWSP — Suno report\n' + lastReport);
