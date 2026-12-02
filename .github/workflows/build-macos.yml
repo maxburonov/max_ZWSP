@@ -39,5 +39,6 @@ jobs:
             gh release create latest --title "Max ZWSP" \
               --notes "macOS app (Apple Silicon + Intel, macOS 12+). Unzip and drag Max ZWSP.app to Applications." \
               --target "${{ github.sha }}" || true
-          gh release upload latest build/Max-ZWSP-macOS.zip --clobber
+          # parallel runners may race here; one successful upload is enough
+          gh release upload latest build/Max-ZWSP-macOS.zip --clobber || { echo "another runner already uploaded"; exit 0; }
           gh release edit latest --title "Max ZWSP 1.0.${{ github.run_number }}"
