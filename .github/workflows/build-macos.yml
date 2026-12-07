@@ -31,6 +31,27 @@ jobs:
           sleep 5
           kill -0 $PID && echo "App is running" && kill $PID
 
+      - name: Self-test audio pipeline
+        run: |
+          set -e
+          BIN="build/Max ZWSP.app/Contents/MacOS/MaxZWSP"
+          say -o /tmp/t.aiff "Self test of the Suno download pipeline, one two three four five six seven eight nine ten"
+          afconvert -f m4af -d aac /tmp/t.aiff /tmp/t.m4a
+          head -c 400000 /dev/urandom > /tmp/encrypted.m4a
+          FILES="/tmp/t.m4a /tmp/encrypted.m4a"
+          if command -v ffmpeg >/dev/null || brew install ffmpeg >/dev/null 2>&1; then
+            ffmpeg -loglevel error -y -i /tmp/t.aiff -codec:a libmp3lame -b:a 192k /tmp/t.mp3 && FILES="$FILES /tmp/t.mp3"
+          fi
+          "$BIN" --selftest $FILES | tee /tmp/selftest.txt
+          grep -q "CHECK encrypted.m4a: decodable=false" /tmp/selftest.txt
+          if [ -f /tmp/t.mp3 ]; then
+            TAGGED=$(awk '/ID3:/{print $2}' /tmp/selftest.txt)
+            ffprobe -v error -show_entries format_tags=title,artist,lyrics -show_entries stream=codec_name,codec_type -of default=nw=1 "$TAGGED" | tee /tmp/tags.txt
+            grep -q "TAG:title=Навстречу 2" /tmp/tags.txt
+            grep -q "TAG:artist=Max" /tmp/tags.txt
+            grep -q "codec_name=mjpeg" /tmp/tags.txt
+          fi
+
       - name: Publish to release "latest"
         env:
           GH_TOKEN: ${{ github.token }}

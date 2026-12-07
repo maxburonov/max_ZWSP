@@ -791,6 +791,38 @@ enum ID3 {
     }
 }
 
+// `MaxZWSP --selftest file…` checks the audio pipeline on real files (used by CI).
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--selftest" {
+    var failed = false
+    for path in CommandLine.arguments.dropFirst(2) {
+        let u = URL(fileURLWithPath: path)
+        let c = SunoClient.audioCheck(u)
+        print("CHECK \(u.lastPathComponent): decodable=\(c.decodable) silent=\(c.silent) \(c.info)")
+        guard c.decodable else { continue }
+        do {
+            let w = try SunoClient.convertToWAV(u)
+            let cw = SunoClient.audioCheck(w)
+            let size = (try? FileManager.default.attributesOfItem(atPath: w.path)[.size] as? Int) ?? 0
+            print("  WAV: \(w.path) \(cw.info) size=\(size)")
+            if !cw.decodable || abs(cw.seconds - c.seconds) > 1 { failed = true; print("  WAV MISMATCH") }
+        } catch { failed = true; print("  WAV FAILED \(error)") }
+        if u.pathExtension.lowercased() == "mp3" {
+            let copy = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tagged.mp3")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: u, to: copy)
+            let cover = Data([0xFF, 0xD8, 0xFF, 0xE0] + [UInt8](repeating: 7, count: 2000))
+            do {
+                try ID3.write(to: copy, title: "Навстречу", artist: "Max", lyrics: "[Куплет]\nПервая строка", cover: cover)
+                try ID3.write(to: copy, title: "Навстречу 2", artist: "Max", lyrics: "[Куплет]\nВторая", cover: cover)
+                let c2 = SunoClient.audioCheck(copy)
+                print("  ID3: \(copy.path) decodable=\(c2.decodable) \(c2.info)")
+                if !c2.decodable { failed = true }
+            } catch { failed = true; print("  ID3 FAILED \(error)") }
+        }
+    }
+    exit(failed ? 1 : 0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
