@@ -10,7 +10,7 @@ Har bir belgidan keyin ko'rinmas **U+200B** (zero-width space) belgisini qo'yadi
 - `.txt` faylni ochish yoki oynaga tashlab qo'yish (5 MB gacha)
 - Oxirgi 10 ta nusxa olingan natija tarixi (brauzerda saqlanadi)
 - Nusxa olish: tugma yoki ⌘⇧C
-- **Suno'dan yuklab olish** (faqat macOS ilovada): `suno.com/s/…` yoki `suno.com/song/…` havolasini qo'ying — MP3 yoki WAV saqlanadi (T9 ulangan bo'lsa `/Volumes/T9/Suno`, aks holda `~/Downloads/Suno`), qo'shiq matni esa darhol muharrirga tushadi. WAV faqat Suno'da shu qo'shiq uchun WAV yaratilgan bo'lsa chiqadi, aks holda MP3 olinadi.
+- **Suno'dan yuklab olish** (faqat macOS ilovada): bitta yoki bir nechta `suno.com/s/…` / `suno.com/song/…` havolasini qo'ying — navbat bilan yuklanadi. MP3 ichiga nom, ijrochi, muqova va matn yoziladi; WAV tanlansa va Suno'da WAV bo'lmasa, audio WAV 16-bit ga aylantiriladi. Har bir fayl tekshiriladi: shifrlangan, jim yoki qisqa preview saqlanmaydi. Yopiq (Private) qo'shiqni Suno faqat shifrlangan beradi — uni Public qiling yoki Suno'ning o'zidan yuklang. Matn darhol muharrirga tushadi. Saqlash joyi: T9 ulangan bo'lsa `/Volumes/T9/Suno`, aks holda `~/Downloads/Suno`.
 
 ## Ishga tushirish
 
